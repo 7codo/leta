@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use fastrace::trace;
 use leta_fs::{path_to_uri, uri_to_path};
 use leta_lsp::lsp_types::{
-    DocumentChanges, DocumentChangeOperation, FileDelete, OneOf, TextEdit, WillDeleteFilesParams,
+    DocumentChanges, DocumentChangeOperation, DeleteFilesParams, FileDelete, OneOf, TextEdit,
     WorkspaceEdit,
 };
 use leta_types::{
@@ -165,7 +165,7 @@ async fn find_delete_references(
     let response: Option<WorkspaceEdit> = client
         .send_request(
             "workspace/willDeleteFiles",
-            WillDeleteFilesParams {
+            DeleteFilesParams {
                 files: vec![FileDelete {
                     uri: uri.parse().unwrap(),
                 }],
