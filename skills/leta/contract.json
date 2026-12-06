@@ -817,7 +817,7 @@
     {
       "name": "rename",
       "about": "Rename a symbol across the workspace.",
-      "usage": "leta rename <SYMBOL> <NEW_NAME>",
+      "usage": "leta rename [OPTIONS] <SYMBOL> <NEW_NAME>",
       "requires_daemon": true,
       "requires_workspace": true,
       "rpc_methods": ["resolve-symbol", "rename"],
@@ -835,7 +835,17 @@
           "description": "New name"
         }
       ],
-      "options": [],
+      "options": [
+        {
+          "name": "dry_run",
+          "short": null,
+          "long": "--dry-run",
+          "takes_value": false,
+          "repeatable": false,
+          "default": false,
+          "description": "Show what would change without writing"
+        }
+      ],
       "subcommands": [],
       "notes": ["Updates all references to the symbol across the workspace."]
     },
@@ -1181,7 +1191,7 @@
     {
       "name": "mv",
       "about": "Move/rename a file and update all imports.",
-      "usage": "leta mv <OLD_PATH> <NEW_PATH>",
+      "usage": "leta mv [OPTIONS] <OLD_PATH> <NEW_PATH>",
       "requires_daemon": true,
       "requires_workspace": true,
       "rpc_methods": ["move-file"],
@@ -1199,7 +1209,17 @@
           "description": "New path"
         }
       ],
-      "options": [],
+      "options": [
+        {
+          "name": "dry_run",
+          "short": null,
+          "long": "--dry-run",
+          "takes_value": false,
+          "repeatable": false,
+          "default": false,
+          "description": "Show what would change without moving"
+        }
+      ],
       "subcommands": [],
       "notes": [
         "OLD_PATH must already exist and is canonicalized.",
@@ -2224,10 +2244,17 @@
             "type": "string",
             "required": true,
             "description": "New symbol name."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Compute the rename and report affected files without writing."
           }
         },
         "result": {
-          "files_changed": "string[]"
+          "files_changed": "string[]",
+          "dry_run": "boolean"
         }
       },
       {
@@ -2530,11 +2557,18 @@
             "type": "string",
             "required": true,
             "description": "Destination absolute path."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Compute the move and import updates and report affected files without writing."
           }
         },
         "result": {
           "files_changed": "string[]",
-          "imports_updated": "boolean"
+          "imports_updated": "boolean",
+          "dry_run": "boolean"
         }
       },
       {

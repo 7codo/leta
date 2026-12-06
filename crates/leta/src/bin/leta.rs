@@ -236,6 +236,8 @@ enum Commands {
         symbol: String,
         #[arg(help = "New name")]
         new_name: String,
+        #[arg(long, help = "Show what would change without writing")]
+        dry_run: bool,
     },
 
     #[command(about = "Replace a symbol definition with new contents from stdin or a file.")]
@@ -344,6 +346,8 @@ enum Commands {
         old_path: String,
         #[arg(help = "New path")]
         new_path: String,
+        #[arg(long, help = "Show what would change without moving")]
+        dry_run: bool,
     },
 
     #[command(about = "Create files and directories.")]
@@ -610,9 +614,11 @@ async fn main() -> Result<()> {
                     )
                     .await
                 }
-                Commands::Rename { symbol, new_name } => {
-                    handle_rename(&config, cli.json, symbol, new_name).await
-                }
+                Commands::Rename {
+                    symbol,
+                    new_name,
+                    dry_run,
+                } => handle_rename(&config, cli.json, symbol, new_name, dry_run).await,
                 Commands::Replace {
                     symbol,
                     body,
@@ -699,9 +705,11 @@ async fn main() -> Result<()> {
                     )
                     .await
                 }
-                Commands::Mv { old_path, new_path } => {
-                    handle_mv(&config, cli.json, old_path, new_path).await
-                }
+                Commands::Mv {
+                    old_path,
+                    new_path,
+                    dry_run,
+                } => handle_mv(&config, cli.json, old_path, new_path, dry_run).await,
                 Commands::Create {
                     command:
                         CreateCommands::File {
@@ -1952,6 +1960,7 @@ async fn handle_rename(
     json_output: bool,
     symbol: String,
     new_name: String,
+    dry_run: bool,
 ) -> Result<()> {
     let workspace_root = get_workspace_root(config)?;
     let resolved = resolve_symbol(&symbol, &workspace_root, false)
@@ -1966,6 +1975,7 @@ async fn handle_rename(
             "line": resolved.resolved.line,
             "column": resolved.resolved.column.unwrap_or(0),
             "new_name": new_name,
+            "dry_run": dry_run,
         }),
     )
     .await?;
@@ -2249,6 +2259,7 @@ async fn handle_mv(
     json_output: bool,
     old_path: String,
     new_path: String,
+    dry_run: bool,
 ) -> Result<()> {
     let old_path = PathBuf::from(&old_path).canonicalize()?;
     // new_path doesn't exist yet, so we resolve it relative to current dir
@@ -2261,6 +2272,7 @@ async fn handle_mv(
             "old_path": old_path.to_string_lossy(),
             "new_path": new_path.to_string_lossy(),
             "workspace_root": workspace_root.to_string_lossy(),
+            "dry_run": dry_run,
         }),
     )
     .await?;

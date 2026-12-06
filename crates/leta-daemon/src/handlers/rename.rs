@@ -233,11 +233,21 @@ pub async fn handle_rename(
         files_to_modify.len(),
         files_to_modify
     );
-    for file_path in &files_to_modify {
-        let _ = workspace.close_document(file_path).await;
+    if !params.dry_run {
+        for file_path in &files_to_modify {
+            let _ = workspace.close_document(file_path).await;
+        }
     }
 
-    let (files_changed, renamed_files) = apply_workspace_edit(&edit, &workspace_root)?;
+    let (files_changed, renamed_files) =
+        apply_workspace_edit(&edit, &workspace_root, params.dry_run)?;
+
+    if params.dry_run {
+        return Ok(RenameResult {
+            files_changed,
+            dry_run: true,
+        });
+    }
 
     // Build list of file changes for didChangeWatchedFiles notification
     // For modified files, we send DELETE first to remove old index entries,
@@ -279,7 +289,10 @@ pub async fn handle_rename(
         }
     }
 
-    Ok(RenameResult { files_changed })
+    Ok(RenameResult {
+        files_changed,
+        dry_run: false,
+    })
 }
 
 #[trace]
@@ -375,20 +388,28 @@ pub async fn handle_move_file(
 
     // Apply workspace edit FIRST (it may contain the rename operation)
     if let Some(ref edit) = response {
-        let (files, was_moved) =
-            apply_workspace_edit_for_move(edit, &workspace_root, &old_path, &new_path)?;
+        let (files, was_moved) = apply_workspace_edit_for_move(
+            edit,
+            &workspace_root,
+            &old_path,
+            &new_path,
+            params.dry_run,
+        )?;
         files_changed = files;
         file_moved_by_edit = was_moved;
     }
 
     // Only manually move if the edit didn't already move it
     if !file_moved_by_edit {
-        if let Some(parent) = new_path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create directory: {}", e))?;
-        }
-        std::fs::rename(&old_path, &new_path).map_err(|e| format!("Failed to move file: {}", e))?;
         files_changed.push(relative_path(&new_path, &workspace_root));
+        if !params.dry_run {
+            if let Some(parent) = new_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create directory: {}", e))?;
+            }
+            std::fs::rename(&old_path, &new_path)
+                .map_err(|e| format!("Failed to move file: {}", e))?;
+        }
     }
 
     // Deduplicate
@@ -399,6 +420,14 @@ pub async fn handle_move_file(
     let imports_updated = files_changed
         .iter()
         .any(|f| f != &relative_path(&new_path, &workspace_root));
+
+    if params.dry_run {
+        return Ok(MoveFileResult {
+            files_changed,
+            imports_updated,
+            dry_run: true,
+        });
+    }
 
     // Sync the LSP with the changes so subsequent operations see the updated state
     let _ = workspace.close_document(&old_path).await;
@@ -413,6 +442,7 @@ pub async fn handle_move_file(
     Ok(MoveFileResult {
         files_changed,
         imports_updated,
+        dry_run: false,
     })
 }
 
@@ -422,6 +452,7 @@ fn apply_workspace_edit_for_move(
     workspace_root: &Path,
     move_old_path: &Path,
     move_new_path: &Path,
+    dry_run: bool,
 ) -> Result<(Vec<String>, bool), String> {
     let mut changed_files = Vec::new();
     let mut file_moved = false;
@@ -432,7 +463,9 @@ fn apply_workspace_edit_for_move(
                 continue;
             }
             let file_path = uri_to_path(uri.as_str());
-            apply_text_edits(&file_path, edits)?;
+            if !dry_run {
+                apply_text_edits(&file_path, edits)?;
+            }
             changed_files.push(relative_path(&file_path, workspace_root));
         }
     }
@@ -458,7 +491,9 @@ fn apply_workspace_edit_for_move(
                     if file_path == move_old_path {
                         file_path = move_new_path.to_path_buf();
                     }
-                    apply_text_edits(&file_path, &text_edits)?;
+                    if !dry_run {
+                        apply_text_edits(&file_path, &text_edits)?;
+                    }
                     changed_files.push(relative_path(&file_path, workspace_root));
                 }
             }
@@ -483,17 +518,21 @@ fn apply_workspace_edit_for_move(
                             if file_path == move_old_path {
                                 file_path = move_new_path.to_path_buf();
                             }
-                            apply_text_edits(&file_path, &text_edits)?;
+                            if !dry_run {
+                                apply_text_edits(&file_path, &text_edits)?;
+                            }
                             changed_files.push(relative_path(&file_path, workspace_root));
                         }
                         leta_lsp::lsp_types::DocumentChangeOperation::Op(resource_op) => {
                             match resource_op {
                                 leta_lsp::lsp_types::ResourceOp::Create(create) => {
                                     let path = uri_to_path(create.uri.as_str());
-                                    if let Some(parent) = path.parent() {
-                                        let _ = std::fs::create_dir_all(parent);
+                                    if !dry_run {
+                                        if let Some(parent) = path.parent() {
+                                            let _ = std::fs::create_dir_all(parent);
+                                        }
+                                        let _ = std::fs::write(&path, "");
                                     }
-                                    let _ = std::fs::write(&path, "");
                                     changed_files.push(relative_path(&path, workspace_root));
                                 }
                                 leta_lsp::lsp_types::ResourceOp::Rename(rename) => {
@@ -504,17 +543,21 @@ fn apply_workspace_edit_for_move(
                                         file_moved = true;
                                     }
 
-                                    if let Some(parent) = new_path.parent() {
-                                        let _ = std::fs::create_dir_all(parent);
-                                    }
-                                    if old_path.exists() {
-                                        let _ = std::fs::rename(&old_path, &new_path);
+                                    if !dry_run {
+                                        if let Some(parent) = new_path.parent() {
+                                            let _ = std::fs::create_dir_all(parent);
+                                        }
+                                        if old_path.exists() {
+                                            let _ = std::fs::rename(&old_path, &new_path);
+                                        }
                                     }
                                     changed_files.push(relative_path(&new_path, workspace_root));
                                 }
                                 leta_lsp::lsp_types::ResourceOp::Delete(delete) => {
                                     let path = uri_to_path(delete.uri.as_str());
-                                    let _ = std::fs::remove_file(&path);
+                                    if !dry_run {
+                                        let _ = std::fs::remove_file(&path);
+                                    }
                                 }
                             }
                         }
@@ -532,6 +575,7 @@ type ApplyEditResult = (Vec<String>, Vec<(PathBuf, PathBuf)>);
 fn apply_workspace_edit(
     edit: &WorkspaceEdit,
     workspace_root: &Path,
+    dry_run: bool,
 ) -> Result<ApplyEditResult, String> {
     let mut changed_files = HashSet::new();
     let mut renamed_files = Vec::new();
@@ -539,7 +583,9 @@ fn apply_workspace_edit(
     if let Some(changes) = &edit.changes {
         for (uri, edits) in changes {
             let file_path = uri_to_path(uri.as_str());
-            apply_text_edits(&file_path, edits)?;
+            if !dry_run {
+                apply_text_edits(&file_path, edits)?;
+            }
             changed_files.insert(relative_path(&file_path, workspace_root));
         }
     }
@@ -549,17 +595,19 @@ fn apply_workspace_edit(
             DocumentChanges::Edits(edits) => {
                 for edit in edits {
                     let file_path = uri_to_path(edit.text_document.uri.as_str());
-                    apply_text_edits(
-                        &file_path,
-                        &edit
-                            .edits
-                            .iter()
-                            .map(|e| match e {
-                                leta_lsp::lsp_types::OneOf::Left(te) => te.clone(),
-                                leta_lsp::lsp_types::OneOf::Right(ate) => ate.text_edit.clone(),
-                            })
-                            .collect::<Vec<_>>(),
-                    )?;
+                    if !dry_run {
+                        apply_text_edits(
+                            &file_path,
+                            &edit
+                                .edits
+                                .iter()
+                                .map(|e| match e {
+                                    leta_lsp::lsp_types::OneOf::Left(te) => te.clone(),
+                                    leta_lsp::lsp_types::OneOf::Right(ate) => ate.text_edit.clone(),
+                                })
+                                .collect::<Vec<_>>(),
+                        )?;
+                    }
                     changed_files.insert(relative_path(&file_path, workspace_root));
                 }
             }
@@ -568,44 +616,52 @@ fn apply_workspace_edit(
                     match op {
                         leta_lsp::lsp_types::DocumentChangeOperation::Edit(edit) => {
                             let file_path = uri_to_path(edit.text_document.uri.as_str());
-                            apply_text_edits(
-                                &file_path,
-                                &edit
-                                    .edits
-                                    .iter()
-                                    .map(|e| match e {
-                                        leta_lsp::lsp_types::OneOf::Left(te) => te.clone(),
-                                        leta_lsp::lsp_types::OneOf::Right(ate) => {
-                                            ate.text_edit.clone()
-                                        }
-                                    })
-                                    .collect::<Vec<_>>(),
-                            )?;
+                            if !dry_run {
+                                apply_text_edits(
+                                    &file_path,
+                                    &edit
+                                        .edits
+                                        .iter()
+                                        .map(|e| match e {
+                                            leta_lsp::lsp_types::OneOf::Left(te) => te.clone(),
+                                            leta_lsp::lsp_types::OneOf::Right(ate) => {
+                                                ate.text_edit.clone()
+                                            }
+                                        })
+                                        .collect::<Vec<_>>(),
+                                )?;
+                            }
                             changed_files.insert(relative_path(&file_path, workspace_root));
                         }
                         leta_lsp::lsp_types::DocumentChangeOperation::Op(resource_op) => {
                             match resource_op {
                                 leta_lsp::lsp_types::ResourceOp::Create(create) => {
                                     let path = uri_to_path(create.uri.as_str());
-                                    if let Some(parent) = path.parent() {
-                                        let _ = std::fs::create_dir_all(parent);
+                                    if !dry_run {
+                                        if let Some(parent) = path.parent() {
+                                            let _ = std::fs::create_dir_all(parent);
+                                        }
+                                        let _ = std::fs::write(&path, "");
                                     }
-                                    let _ = std::fs::write(&path, "");
                                     changed_files.insert(relative_path(&path, workspace_root));
                                 }
                                 leta_lsp::lsp_types::ResourceOp::Rename(rename) => {
                                     let old_path = uri_to_path(rename.old_uri.as_str());
                                     let new_path = uri_to_path(rename.new_uri.as_str());
-                                    if let Some(parent) = new_path.parent() {
-                                        let _ = std::fs::create_dir_all(parent);
+                                    if !dry_run {
+                                        if let Some(parent) = new_path.parent() {
+                                            let _ = std::fs::create_dir_all(parent);
+                                        }
+                                        let _ = std::fs::rename(&old_path, &new_path);
                                     }
-                                    let _ = std::fs::rename(&old_path, &new_path);
                                     changed_files.insert(relative_path(&new_path, workspace_root));
                                     renamed_files.push((old_path, new_path));
                                 }
                                 leta_lsp::lsp_types::ResourceOp::Delete(delete) => {
                                     let path = uri_to_path(delete.uri.as_str());
-                                    let _ = std::fs::remove_file(&path);
+                                    if !dry_run {
+                                        let _ = std::fs::remove_file(&path);
+                                    }
                                 }
                             }
                         }

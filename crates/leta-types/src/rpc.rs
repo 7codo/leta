@@ -546,11 +546,15 @@ pub struct RenameParams {
     #[serde(default)]
     pub column: u32,
     pub new_name: String,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenameResult {
     pub files_changed: Vec<String>,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 // ============================================================================
@@ -717,12 +721,16 @@ pub struct MoveFileParams {
     pub workspace_root: String,
     pub old_path: String,
     pub new_path: String,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MoveFileResult {
     pub files_changed: Vec<String>,
     pub imports_updated: bool,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 // ============================================================================

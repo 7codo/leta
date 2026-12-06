@@ -463,7 +463,18 @@ pub async fn supertypes(
     Ok(format_supertypes_result(&result, head, &command_base))
 }
 
-pub async fn rename(working_dir: &Path, symbol: &str, new_name: &str) -> Result<String> {
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WriteOptions {
+    /// Compute the change without writing it to disk.
+    pub dry_run: bool,
+}
+
+pub async fn rename(
+    working_dir: &Path,
+    symbol: &str,
+    new_name: &str,
+    options: WriteOptions,
+) -> Result<String> {
     let state = get_state().await?;
     let workspace_root = get_workspace_root(&state.config, working_dir)?;
     let resolved = resolve(symbol, &workspace_root).await?;
@@ -474,6 +485,7 @@ pub async fn rename(working_dir: &Path, symbol: &str, new_name: &str) -> Result<
         line: resolved.line.unwrap_or(0),
         column: resolved.column.unwrap_or(0),
         new_name: new_name.to_string(),
+        dry_run: options.dry_run,
     };
     let result = handle_rename(&state.ctx, params)
         .await
@@ -663,7 +675,12 @@ pub async fn replace_lines(
     Ok(format_replace_lines_result(&result))
 }
 
-pub async fn mv(working_dir: &Path, old_path: &str, new_path: &str) -> Result<String> {
+pub async fn mv(
+    working_dir: &Path,
+    old_path: &str,
+    new_path: &str,
+    options: WriteOptions,
+) -> Result<String> {
     let state = get_state().await?;
     let old = PathBuf::from(old_path).canonicalize()?;
     let new = working_dir.join(new_path);
@@ -673,6 +690,7 @@ pub async fn mv(working_dir: &Path, old_path: &str, new_path: &str) -> Result<St
         workspace_root: workspace_root.to_string_lossy().to_string(),
         old_path: old.to_string_lossy().to_string(),
         new_path: new.to_string_lossy().to_string(),
+        dry_run: options.dry_run,
     };
     let result = handle_move_file(&state.ctx, params)
         .await

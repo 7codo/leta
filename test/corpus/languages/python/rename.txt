@@ -6,6 +6,29 @@ grep "class.*Person" editable.py
 class EditablePerson:
 
 ===
+dry run rename leaves files unchanged
+===
+leta rename EditablePerson RenamedPerson --dry-run
+---
+Would rename in 2 file(s):
+  editable.py
+  editable_consumer.py
+
+===
+verify dry run did not rename the class
+===
+grep "class.*Person" editable.py
+---
+class EditablePerson:
+
+===
+verify dry run did not update imports
+===
+grep "from editable import" editable_consumer.py
+---
+from editable import EditablePerson, editable_create_sample
+
+===
 rename EditablePerson to RenamedPerson
 ===
 leta rename EditablePerson RenamedPerson

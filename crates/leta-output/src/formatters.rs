@@ -282,8 +282,14 @@ pub fn format_read_truncation(result: &ReadResult, head: u32, command_base: &str
 pub fn format_rename_result(result: &RenameResult) -> String {
     let mut files: Vec<_> = result.files_changed.iter().collect();
     files.sort();
+    let verb = if result.dry_run {
+        "Would rename"
+    } else {
+        "Renamed"
+    };
     format!(
-        "Renamed in {} file(s):\n{}",
+        "{} in {} file(s):\n{}",
+        verb,
         files.len(),
         files
             .iter()
@@ -408,8 +414,14 @@ pub fn format_move_file_result(result: &MoveFileResult) -> String {
     let mut files: Vec<_> = result.files_changed.iter().collect();
     files.sort();
     if result.imports_updated {
+        let verb = if result.dry_run {
+            "Would move file and update imports"
+        } else {
+            "Moved file and updated imports"
+        };
         format!(
-            "Moved file and updated imports in {} file(s):\n{}",
+            "{} in {} file(s):\n{}",
+            verb,
             files.len(),
             files
                 .iter()
@@ -418,7 +430,14 @@ pub fn format_move_file_result(result: &MoveFileResult) -> String {
                 .join("\n")
         )
     } else if let Some(first) = files.first() {
-        format!("Moved file (imports not updated):\n  {}", first)
+        let verb = if result.dry_run {
+            "Would move file"
+        } else {
+            "Moved file"
+        };
+        format!("{} (imports not updated):\n  {}", verb, first)
+    } else if result.dry_run {
+        "Would move file".to_string()
     } else {
         "File moved".to_string()
     }

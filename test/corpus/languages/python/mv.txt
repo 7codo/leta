@@ -6,6 +6,22 @@ grep "from editable import" editable_consumer.py
 from editable import EditablePerson, editable_create_sample
 
 ===
+dry run move leaves files unchanged
+===
+leta mv editable.py editable_renamed.py --dry-run
+---
+Would move file and updated imports in 2 file(s):
+  editable_consumer.py
+  editable_renamed.py
+
+===
+verify dry run did not move the file
+===
+grep "from editable import" editable_consumer.py
+---
+from editable import EditablePerson, editable_create_sample
+
+===
 move file and update imports
 ===
 leta mv editable.py editable_renamed.py
