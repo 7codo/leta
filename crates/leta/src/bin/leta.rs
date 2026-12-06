@@ -66,6 +66,9 @@ Use `leta create file PATH` to create a new file from stdin, `--body`, or
 `--file`, and `leta create dir PATH` to create directories. Missing parent
 directories are created automatically.
 
+Use `leta delete file PATH` and `leta delete dir [-r] PATH` to remove files and
+directories, notifying any running language server.
+
 See `leta COMMAND --help` for more documentation and command-specific options."#;
 
 #[derive(Parser)]
@@ -349,6 +352,12 @@ enum Commands {
         command: CreateCommands,
     },
 
+    #[command(about = "Delete files and directories.")]
+    Delete {
+        #[command(subcommand)]
+        command: DeleteCommands,
+    },
+
     #[command(about = "Manage workspaces.")]
     Workspace {
         #[command(subcommand)]
@@ -428,6 +437,34 @@ enum CreateCommands {
         #[arg(help = "Directory to create")]
         path: String,
         #[arg(long, help = "Show what would change without writing")]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum DeleteCommands {
+    #[command(about = "Delete a file and notify the language server.")]
+    File {
+        #[arg(help = "File to delete")]
+        path: String,
+        #[arg(long, help = "Do not error if the file is already missing")]
+        force: bool,
+        #[arg(long, help = "Show what would change without deleting")]
+        dry_run: bool,
+    },
+    #[command(about = "Delete an empty directory or a directory tree.")]
+    Dir {
+        #[arg(help = "Directory to delete")]
+        path: String,
+        #[arg(
+            short = 'r',
+            long,
+            help = "Remove the directory and all of its contents"
+        )]
+        recursive: bool,
+        #[arg(long, help = "Do not error if the directory is already missing")]
+        force: bool,
+        #[arg(long, help = "Show what would change without deleting")]
         dry_run: bool,
     },
 }
@@ -675,6 +712,25 @@ async fn main() -> Result<()> {
                             dry_run,
                         },
                 } => handle_create_file(&config, cli.json, path, body, file, force, dry_run).await,
+                Commands::Delete {
+                    command:
+                        DeleteCommands::File {
+                            path,
+                            force,
+                            dry_run,
+                        },
+                } => handle_delete_file(&config, cli.json, path, force, dry_run).await,
+                Commands::Delete {
+                    command:
+                        DeleteCommands::Dir {
+                            path,
+                            recursive,
+                            force,
+                            dry_run,
+                        },
+                } => {
+                    handle_delete_dir(&config, cli.json, path, recursive, force, dry_run).await
+                }
                 _ => unreachable!(),
             }
         }
@@ -2250,6 +2306,88 @@ async fn handle_create_file(
         println!("{}", serde_json::to_string_pretty(&create_result)?);
     } else {
         println!("{}", format_create_file_result(&create_result));
+    }
+    Ok(())
+}
+
+async fn handle_delete_file(
+    config: &Config,
+    json_output: bool,
+    path: String,
+    force: bool,
+    dry_run: bool,
+) -> Result<()> {
+    let file_path = std::env::current_dir()?.join(&path);
+    let workspace_root = get_workspace_root_for_path(config, &file_path)?;
+
+    let result = send_request(
+        "delete-file",
+        json!({
+            "workspace_root": workspace_root.to_string_lossy(),
+            "path": file_path.to_string_lossy(),
+            "force": force,
+            "dry_run": dry_run,
+        }),
+    )
+    .await?;
+
+    let delete_result: DeleteFileResult = serde_json::from_value(result)?;
+
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&delete_result)?);
+    } else {
+        println!("{}", format_delete_file_result(&delete_result));
+    }
+    Ok(())
+}
+
+async fn handle_delete_dir(
+    config: &Config,
+    json_output: bool,
+    path: String,
+    recursive: bool,
+    force: bool,
+    dry_run: bool,
+) -> Result<()> {
+    let dir_path = std::env::current_dir()?.join(&path);
+    ensure_not_cwd_or_ancestor(Path::new(&path))?;
+    let workspace_root = get_workspace_root_for_path(config, &dir_path)?;
+
+    let result = send_request(
+        "delete-dir",
+        json!({
+            "workspace_root": workspace_root.to_string_lossy(),
+            "path": dir_path.to_string_lossy(),
+            "recursive": recursive,
+            "force": force,
+            "dry_run": dry_run,
+        }),
+    )
+    .await?;
+
+    let delete_result: DeleteDirResult = serde_json::from_value(result)?;
+
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&delete_result)?);
+    } else {
+        println!("{}", format_delete_dir_result(&delete_result));
+    }
+    Ok(())
+}
+
+/// Refuse to delete the current directory or any of its ancestors.
+///
+/// Missing paths are skipped: there is nothing to delete, and `--force`
+/// should still succeed.
+fn ensure_not_cwd_or_ancestor(path: &Path) -> Result<()> {
+    if let Ok(target) = path.canonicalize() {
+        let cwd = std::env::current_dir()?.canonicalize()?;
+        if cwd.starts_with(&target) {
+            return Err(anyhow!(
+                "Refusing to delete the current directory or an ancestor: {}",
+                path.display()
+            ));
+        }
     }
     Ok(())
 }

@@ -759,6 +759,53 @@ pub struct CreateDirResult {
 }
 
 // ============================================================================
+// Delete File
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteFileParams {
+    pub workspace_root: String,
+    pub path: String,
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteFileResult {
+    pub deleted: bool,
+    pub path: String,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+// ============================================================================
+// Delete Directory
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteDirParams {
+    pub workspace_root: String,
+    pub path: String,
+    #[serde(default)]
+    pub recursive: bool,
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteDirResult {
+    pub deleted: bool,
+    pub path: String,
+    pub removed_files: u32,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+// ============================================================================
 // Raw LSP Request
 // ============================================================================
 

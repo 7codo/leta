@@ -13,12 +13,13 @@ use tokio::sync::{broadcast, mpsc};
 use tracing::{error, info};
 
 use crate::handlers::{
-    handle_add_workspace, handle_calls, handle_create_file, handle_declaration,
-    handle_delete_lines, handle_describe_session, handle_files, handle_files_streaming,
-    handle_graph, handle_grep, handle_grep_streaming, handle_implementations, handle_insert,
-    handle_insert_at_line, handle_move_file, handle_references, handle_remove_workspace,
-    handle_rename, handle_replace, handle_replace_lines, handle_resolve_symbol,
-    handle_restart_workspace, handle_show, handle_subtypes, handle_supertypes, HandlerContext,
+    handle_add_workspace, handle_calls, handle_create_file, handle_declaration, handle_delete_dir,
+    handle_delete_file, handle_delete_lines, handle_describe_session, handle_files,
+    handle_files_streaming, handle_graph, handle_grep, handle_grep_streaming,
+    handle_implementations, handle_insert, handle_insert_at_line, handle_move_file,
+    handle_references, handle_remove_workspace, handle_rename, handle_replace,
+    handle_replace_lines, handle_resolve_symbol, handle_restart_workspace, handle_show,
+    handle_subtypes, handle_supertypes, HandlerContext,
 };
 use crate::profiling::CollectingReporter;
 use crate::session::Session;
@@ -316,6 +317,8 @@ impl DaemonServer {
             "replace-lines" => handle!(ReplaceLinesParams, handle_replace_lines),
             "move-file" => handle!(MoveFileParams, handle_move_file),
             "create-file" => handle!(CreateFileParams, handle_create_file),
+            "delete-file" => handle!(DeleteFileParams, handle_delete_file),
+            "delete-dir" => handle!(DeleteDirParams, handle_delete_dir),
             "files" => handle!(FilesParams, handle_files),
             "resolve-symbol" => handle!(ResolveSymbolParams, handle_resolve_symbol),
             "describe-session" => handle!(DescribeSessionParams, handle_describe_session),

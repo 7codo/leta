@@ -455,6 +455,44 @@ pub fn format_create_dir_result(result: &CreateDirResult) -> String {
     format!("{} {}", verb, result.path)
 }
 
+pub fn format_delete_file_result(result: &DeleteFileResult) -> String {
+    if !result.deleted {
+        format!("Already missing: {}", result.path)
+    } else if result.dry_run {
+        format!("Would delete {}", result.path)
+    } else {
+        format!("Deleted {}", result.path)
+    }
+}
+
+pub fn format_delete_dir_result(result: &DeleteDirResult) -> String {
+    if !result.deleted {
+        return format!("Already missing: {}", result.path);
+    }
+
+    let verb = if result.dry_run {
+        "Would delete directory"
+    } else {
+        "Deleted directory"
+    };
+
+    format!(
+        "{} {} ({} {})",
+        verb,
+        result.path,
+        result.removed_files,
+        pluralize(result.removed_files)
+    )
+}
+
+fn pluralize(count: u32) -> &'static str {
+    if count == 1 {
+        "file"
+    } else {
+        "files"
+    }
+}
+
 pub fn format_restart_workspace_result(result: &RestartWorkspaceResult) -> String {
     format!(
         "Restarted {} server(s): {}",

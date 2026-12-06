@@ -1,5 +1,6 @@
 mod calls;
 mod create;
+mod delete;
 mod files;
 mod graph;
 mod grep;
@@ -26,6 +27,7 @@ use leta_types::{CacheStats, LocationInfo, SymbolInfo, SymbolKind};
 
 pub use calls::handle_calls;
 pub use create::handle_create_file;
+pub use delete::{handle_delete_dir, handle_delete_file};
 pub use files::{handle_files, handle_files_streaming};
 pub use graph::handle_graph;
 pub use grep::{get_file_symbols, handle_grep, handle_grep_streaming};
@@ -107,6 +109,30 @@ pub fn relative_path(path: &Path, workspace_root: &Path) -> String {
     path.strip_prefix(workspace_root)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|_| path.to_string_lossy().to_string())
+}
+
+/// True when `path` is lexically or physically located inside `workspace_root`.
+///
+/// The target may not exist, so the closest existing ancestor is canonicalized
+/// to resolve `..` segments and symlinks before comparing.
+pub(crate) fn is_within_workspace(path: &Path, workspace_root: &Path) -> bool {
+    let root = match workspace_root.canonicalize() {
+        Ok(root) => root,
+        Err(_) => return false,
+    };
+
+    let mut ancestor = path.parent();
+    while let Some(current) = ancestor {
+        if current.exists() {
+            return match current.canonicalize() {
+                Ok(current) => current.starts_with(&root),
+                Err(_) => false,
+            };
+        }
+        ancestor = current.parent();
+    }
+
+    false
 }
 
 pub fn find_source_files_with_extension(

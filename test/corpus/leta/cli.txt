@@ -38,6 +38,9 @@ Use `leta create file PATH` to create a new file from stdin, `--body`, or
 `--file`, and `leta create dir PATH` to create directories. Missing parent
 directories are created automatically.
 
+Use `leta delete file PATH` and `leta delete dir [-r] PATH` to remove files and
+directories, notifying any running language server.
+
 See `leta COMMAND --help` for more documentation and command-specific options.
 
 Usage: leta [OPTIONS] <COMMAND>
@@ -63,6 +66,7 @@ Commands:
   replace-lines    Replace a range of lines within a file with new content.
   mv               Move/rename a file and update all imports.
   create           Create files and directories.
+  delete           Delete files and directories.
   workspace        Manage workspaces.
   daemon           Manage the leta daemon.
   config           Print config file location and contents.

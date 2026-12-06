@@ -1,0 +1,166 @@
+===
+delete file
+===
+leta create file extra.py --body 'x = 1'
+---
+Created extra.py (1 line)
+
+===
+delete file output
+===
+leta delete file extra.py
+---
+Deleted extra.py
+
+===
+deleted file is gone
+===
+leta read extra.py
+---
+Error: File not found: extra.py
+
+===
+delete missing file errors
+===
+leta delete file missing.py 2>&1 | sed "s|$CCTR_FIXTURE_DIR|.|"
+---
+Error: File does not exist: ./missing.py
+
+===
+delete missing file with force
+===
+leta delete file missing.py --force
+---
+Already missing: missing.py
+
+===
+delete file dry run
+===
+leta create file keep.py --body 'x = 1' && leta delete file keep.py --dry-run
+---
+Created keep.py (1 line)
+Would delete keep.py
+
+===
+dry run kept the file
+===
+leta read keep.py
+---
+keep.py:1
+
+1: x = 1
+
+===
+delete file json output
+===
+leta create file json_delete.py --body 'z = 3' && leta delete file json_delete.py --json
+---
+Created json_delete.py (1 line)
+{
+  "deleted": true,
+  "path": "json_delete.py",
+  "dry_run": false
+}
+
+===
+delete file rejects a directory
+===
+leta create dir somedir && leta delete file somedir 2>&1 | sed "s|$CCTR_FIXTURE_DIR|.|"
+---
+Created directory somedir
+Error: Path is a directory: ./somedir (use `leta delete dir`)
+
+===
+delete empty directory
+===
+leta create dir emptydir && leta delete dir emptydir
+---
+Created directory emptydir
+Deleted directory emptydir (0 files)
+
+===
+delete directory json output
+===
+leta create dir jsonempty && leta delete dir jsonempty --json
+---
+Created directory jsonempty
+{
+  "deleted": true,
+  "path": "jsonempty",
+  "removed_files": 0,
+  "dry_run": false
+}
+
+===
+prepare non-empty directory
+===
+leta create dir tree && leta create file tree/a.py --body 'x = 1'
+---
+Created directory tree
+Created tree/a.py (1 line)
+
+===
+delete non-empty directory without recursive is refused
+===
+leta delete dir tree 2>&1 | sed "s|$CCTR_FIXTURE_DIR|.|"
+---
+Error: Directory is not empty: ./tree (use --recursive)
+
+===
+delete directory recursively
+===
+leta delete dir tree --recursive
+---
+Deleted directory tree (1 file)
+
+===
+recursive delete removed the tree
+===
+leta read tree/a.py
+---
+Error: File not found: tree/a.py
+
+===
+delete directory dry run
+===
+leta create dir drytree && leta create file drytree/b.py --body 'y = 2'
+---
+Created directory drytree
+Created drytree/b.py (1 line)
+
+===
+recursive dry run
+===
+leta delete dir drytree -r --dry-run
+---
+Would delete directory drytree (1 file)
+
+===
+dry run kept the directory
+===
+leta read drytree/b.py
+---
+drytree/b.py:1
+
+1: y = 2
+
+===
+delete missing directory with force
+===
+leta delete dir missingdir --force
+---
+Already missing: missingdir
+
+===
+delete current directory is refused
+===
+leta delete dir . 2>&1
+---
+Error: Refusing to delete the current directory or an ancestor: .
+
+===
+delete dir rejects a file
+===
+leta delete dir main.py 2>&1 | sed "s|$CCTR_FIXTURE_DIR|.|"
+---
+Error: Not a directory: ./main.py (use `leta delete file`)

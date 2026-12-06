@@ -1,0 +1,57 @@
+===
+delete help
+===
+leta delete --help
+---
+Delete files and directories.
+
+Usage: leta delete [OPTIONS] <COMMAND>
+
+Commands:
+  file  Delete a file and notify the language server.
+  dir   Delete an empty directory or a directory tree.
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --json     Output as JSON
+      --profile  Print timing information for profiling
+  -h, --help     Print help
+
+===
+delete file help
+===
+leta delete file --help
+---
+Delete a file and notify the language server.
+
+Usage: leta delete file [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  File to delete
+
+Options:
+      --force    Do not error if the file is already missing
+      --dry-run  Show what would change without deleting
+      --json     Output as JSON
+      --profile  Print timing information for profiling
+  -h, --help     Print help
+
+===
+delete dir help
+===
+leta delete dir --help
+---
+Delete an empty directory or a directory tree.
+
+Usage: leta delete dir [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>  Directory to delete
+
+Options:
+  -r, --recursive  Remove the directory and all of its contents
+      --force      Do not error if the directory is already missing
+      --dry-run    Show what would change without deleting
+      --json       Output as JSON
+      --profile    Print timing information for profiling
+  -h, --help       Print help

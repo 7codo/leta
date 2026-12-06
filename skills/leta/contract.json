@@ -1207,6 +1207,112 @@
       ]
     },
     {
+      "name": "delete",
+      "about": "Delete files and directories.",
+      "usage": "leta delete <COMMAND>",
+      "requires_daemon": true,
+      "requires_workspace": true,
+      "rpc_methods": ["delete-file", "delete-dir"],
+      "streaming": false,
+      "json_output": true,
+      "arguments": [],
+      "options": [],
+      "subcommands": [
+        {
+          "name": "file",
+          "about": "Delete a file and notify the language server.",
+          "usage": "leta delete file [OPTIONS] <PATH>",
+          "requires_daemon": true,
+          "requires_workspace": true,
+          "rpc_methods": ["delete-file"],
+          "arguments": [
+            {
+              "name": "path",
+              "required": true,
+              "description": "File to delete"
+            }
+          ],
+          "options": [
+            {
+              "name": "force",
+              "short": null,
+              "long": "--force",
+              "takes_value": false,
+              "repeatable": false,
+              "default": false,
+              "description": "Do not error if the file is already missing"
+            },
+            {
+              "name": "dry_run",
+              "short": null,
+              "long": "--dry-run",
+              "takes_value": false,
+              "repeatable": false,
+              "default": false,
+              "description": "Show what would change without deleting"
+            }
+          ],
+          "notes": [
+            "Fails if the file does not exist, unless --force is passed.",
+            "Directories are rejected; use `leta delete dir` instead.",
+            "The workspace is resolved from the target path and must contain it.",
+            "Closes the document and sends a DELETED file-change notification when a language server is running."
+          ]
+        },
+        {
+          "name": "dir",
+          "about": "Delete an empty directory or a directory tree.",
+          "usage": "leta delete dir [OPTIONS] <PATH>",
+          "requires_daemon": true,
+          "requires_workspace": true,
+          "rpc_methods": ["delete-dir"],
+          "arguments": [
+            {
+              "name": "path",
+              "required": true,
+              "description": "Directory to delete"
+            }
+          ],
+          "options": [
+            {
+              "name": "recursive",
+              "short": "-r",
+              "long": "--recursive",
+              "takes_value": false,
+              "repeatable": false,
+              "default": false,
+              "description": "Remove the directory and all of its contents"
+            },
+            {
+              "name": "force",
+              "short": null,
+              "long": "--force",
+              "takes_value": false,
+              "repeatable": false,
+              "default": false,
+              "description": "Do not error if the directory is already missing"
+            },
+            {
+              "name": "dry_run",
+              "short": null,
+              "long": "--dry-run",
+              "takes_value": false,
+              "repeatable": false,
+              "default": false,
+              "description": "Show what would change without deleting"
+            }
+          ],
+          "notes": [
+            "Without --recursive, the directory must be empty.",
+            "Fails if the directory does not exist, unless --force is passed.",
+            "Refuses symlinks, the workspace root, and the current directory or its ancestors.",
+            "When recursive, sends DELETED file-change notifications for every removed file."
+          ]
+        }
+      ],
+      "notes": []
+    },
+    {
       "name": "create",
       "about": "Create files and directories.",
       "usage": "leta create <COMMAND>",
@@ -2469,6 +2575,81 @@
           "overwritten": "boolean",
           "path": "string",
           "line_count": "number",
+          "dry_run": "boolean"
+        }
+      },
+      {
+        "method": "delete-file",
+        "description": "Delete a file and notify the language server.",
+        "streaming": false,
+        "params": {
+          "workspace_root": {
+            "type": "string",
+            "required": true,
+            "description": "Workspace root that must contain the target path."
+          },
+          "path": {
+            "type": "string",
+            "required": true,
+            "description": "Absolute path of the file to delete."
+          },
+          "force": {
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Do not error if the file is already missing."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Validate and report the change without deleting."
+          }
+        },
+        "result": {
+          "deleted": "boolean",
+          "path": "string",
+          "dry_run": "boolean"
+        }
+      },
+      {
+        "method": "delete-dir",
+        "description": "Delete an empty directory or a directory tree and notify the language server.",
+        "streaming": false,
+        "params": {
+          "workspace_root": {
+            "type": "string",
+            "required": true,
+            "description": "Workspace root that must contain the target path."
+          },
+          "path": {
+            "type": "string",
+            "required": true,
+            "description": "Absolute path of the directory to delete."
+          },
+          "recursive": {
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Remove the directory and all of its contents."
+          },
+          "force": {
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Do not error if the directory is already missing."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "required": false,
+            "default": false,
+            "description": "Validate and report the change without deleting."
+          }
+        },
+        "result": {
+          "deleted": "boolean",
+          "path": "string",
+          "removed_files": "number",
           "dry_run": "boolean"
         }
       },

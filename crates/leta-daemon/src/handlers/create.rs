@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use fastrace::trace;
 use leta_types::{CreateFileParams, CreateFileResult};
 
-use super::{relative_path, HandlerContext};
+use super::{is_within_workspace, relative_path, HandlerContext};
 
 /// Create `path` with `content`, creating missing parent directories.
 ///
@@ -48,30 +48,6 @@ pub(crate) fn create_file_impl(
         .map_err(|e| format!("Failed to write {}: {}", path.display(), e))?;
 
     Ok((!exists, overwritten, line_count))
-}
-
-/// True when `path` is lexically or physically located inside `workspace_root`.
-///
-/// The target may not exist yet, so the closest existing ancestor is
-/// canonicalized to resolve `..` segments and symlinks before comparing.
-fn is_within_workspace(path: &Path, workspace_root: &Path) -> bool {
-    let root = match workspace_root.canonicalize() {
-        Ok(root) => root,
-        Err(_) => return false,
-    };
-
-    let mut ancestor = path.parent();
-    while let Some(current) = ancestor {
-        if current.exists() {
-            return match current.canonicalize() {
-                Ok(current) => current.starts_with(&root),
-                Err(_) => false,
-            };
-        }
-        ancestor = current.parent();
-    }
-
-    false
 }
 
 #[trace]
