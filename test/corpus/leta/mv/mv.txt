@@ -1,0 +1,55 @@
+===
+create a file with no language server
+===
+leta create file notes.css --body 'body {}'
+---
+Created notes.css (1 line)
+
+===
+dry run move reports the change without moving
+===
+leta mv notes.css styles/notes.css --dry-run
+---
+Would move file (imports not updated):
+  styles/notes.css
+
+===
+dry run did not move or create anything
+===
+leta read notes.css
+---
+notes.css:1
+
+1: body {}
+
+===
+move file without a language server
+===
+leta mv notes.css styles/notes.css
+---
+Moved file (imports not updated):
+  styles/notes.css
+
+===
+verify the file moved
+===
+leta read styles/notes.css
+---
+styles/notes.css:1
+
+1: body {}
+
+===
+verify the old path is gone
+===
+leta read notes.css
+---
+Error: File not found: notes.css
+
+===
+destination conflict is rejected even on dry run
+===
+leta create file taken.css --body 'body { color: red }' && leta mv styles/notes.css taken.css --dry-run 2>&1 | sed "s|$CCTR_FIXTURE_DIR|.|"
+---
+Created taken.css (1 line)
+Error: Destination already exists: ./taken.css

@@ -7,6 +7,7 @@ use leta_lsp::lsp_types::{
     DocumentChanges, FileChangeType, FileRename, Position, RenameFilesParams,
     RenameParams as LspRenameParams, TextDocumentIdentifier, TextEdit, WorkspaceEdit,
 };
+use leta_servers::get_server_for_file;
 use leta_types::{MoveFileParams, MoveFileResult, RenameParams, RenameResult};
 
 use super::{relative_path, HandlerContext};
@@ -317,6 +318,21 @@ pub async fn handle_move_file(
         ));
     }
 
+    // Files with no configured language server are plain moves: there is no
+    // server that could rewrite imports for them.
+    let has_server = {
+        let config = ctx.session.config().await;
+        get_server_for_file(&old_path, Some(&config)).is_some()
+    };
+    if !has_server {
+        plain_move(&old_path, &new_path, params.dry_run)?;
+        return Ok(MoveFileResult {
+            files_changed: vec![relative_path(&new_path, &workspace_root)],
+            imports_updated: false,
+            dry_run: params.dry_run,
+        });
+    }
+
     let workspace = ctx
         .session
         .get_or_create_workspace(&old_path, &workspace_root)
@@ -402,14 +418,7 @@ pub async fn handle_move_file(
     // Only manually move if the edit didn't already move it
     if !file_moved_by_edit {
         files_changed.push(relative_path(&new_path, &workspace_root));
-        if !params.dry_run {
-            if let Some(parent) = new_path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create directory: {}", e))?;
-            }
-            std::fs::rename(&old_path, &new_path)
-                .map_err(|e| format!("Failed to move file: {}", e))?;
-        }
+        plain_move(&old_path, &new_path, params.dry_run)?;
     }
 
     // Deduplicate
@@ -444,6 +453,19 @@ pub async fn handle_move_file(
         imports_updated,
         dry_run: false,
     })
+}
+
+/// Move a file without language-server involvement, creating parent
+/// directories as needed. With `dry_run`, nothing is touched.
+fn plain_move(old_path: &Path, new_path: &Path, dry_run: bool) -> Result<(), String> {
+    if dry_run {
+        return Ok(());
+    }
+    if let Some(parent) = new_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create directory: {}", e))?;
+    }
+    std::fs::rename(old_path, new_path).map_err(|e| format!("Failed to move file: {}", e))
 }
 
 /// Apply a workspace edit for a move operation, returning (changed_files, file_was_moved).
@@ -746,4 +768,36 @@ fn apply_text_edits(file_path: &Path, edits: &[TextEdit]) -> Result<(), String> 
         .map_err(|e| format!("Failed to write {}: {}", file_path.display(), e))?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_move_moves_file_and_creates_parents() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_path = dir.path().join("notes.txt");
+        let new_path = dir.path().join("docs/notes.txt");
+        std::fs::write(&old_path, "hello").unwrap();
+
+        plain_move(&old_path, &new_path, false).unwrap();
+
+        assert!(!old_path.exists());
+        assert_eq!(std::fs::read_to_string(&new_path).unwrap(), "hello");
+    }
+
+    #[test]
+    fn plain_move_dry_run_touches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_path = dir.path().join("notes.txt");
+        let new_path = dir.path().join("docs/notes.txt");
+        std::fs::write(&old_path, "hello").unwrap();
+
+        plain_move(&old_path, &new_path, true).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&old_path).unwrap(), "hello");
+        assert!(!new_path.exists());
+        assert!(!new_path.parent().unwrap().exists());
+    }
 }

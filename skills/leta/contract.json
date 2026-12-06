@@ -1223,7 +1223,8 @@
       "subcommands": [],
       "notes": [
         "OLD_PATH must already exist and is canonicalized.",
-        "NEW_PATH is resolved relative to the current directory and may not exist yet."
+        "NEW_PATH is resolved relative to the current directory and may not exist yet.",
+        "Files with no configured language server are moved without import updates."
       ]
     },
     {
@@ -2540,7 +2541,7 @@
       },
       {
         "method": "move-file",
-        "description": "Move or rename a file and update imports that reference it.",
+        "description": "Move or rename a file and update imports that reference it. Files with no configured language server are moved without import updates.",
         "streaming": false,
         "params": {
           "workspace_root": {
