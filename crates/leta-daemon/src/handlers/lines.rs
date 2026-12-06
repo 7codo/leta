@@ -8,6 +8,7 @@ use leta_types::{
     ReplaceLinesParams, ReplaceLinesResult,
 };
 
+use super::preview::{build_diff_preview, change_preview};
 use super::{relative_path, HandlerContext};
 
 #[trace]
@@ -23,6 +24,22 @@ pub async fn handle_delete_lines(
     let (new_content, deleted_line_count) =
         delete_lines_in_content(&content, params.start_line, params.end_line, &result_path)?;
 
+    let preview = if params.dry_run {
+        let mut notes = Vec::new();
+        if params.start_line == 1
+            && content
+                .trim_start()
+                .to_ascii_lowercase()
+                .starts_with("<!doctype")
+        {
+            notes.push("removed doctype; document may render in quirks mode".to_string());
+        }
+        build_diff_preview(&result_path, &content, &new_content)
+            .and_then(|file| change_preview(vec![file], notes))
+    } else {
+        None
+    };
+
     if !params.dry_run {
         write_and_sync(ctx, &file_path, &new_content).await?;
     }
@@ -33,6 +50,7 @@ pub async fn handle_delete_lines(
         start_line: params.start_line,
         end_line: params.end_line,
         deleted_line_count,
+        preview,
         dry_run: params.dry_run,
     })
 }
@@ -54,6 +72,13 @@ pub async fn handle_insert_at_line(
     let (new_content, new_line_count) =
         insert_at_line_in_content(&content, params.line, &params.new_text, &result_path)?;
 
+    let preview = if params.dry_run {
+        build_diff_preview(&result_path, &content, &new_content)
+            .and_then(|file| change_preview(vec![file], Vec::new()))
+    } else {
+        None
+    };
+
     if !params.dry_run {
         write_and_sync(ctx, &file_path, &new_content).await?;
     }
@@ -63,6 +88,7 @@ pub async fn handle_insert_at_line(
         path: result_path,
         insert_line: params.line,
         new_line_count,
+        preview,
         dry_run: params.dry_run,
     })
 }
@@ -89,6 +115,13 @@ pub async fn handle_replace_lines(
         &result_path,
     )?;
 
+    let preview = if params.dry_run {
+        build_diff_preview(&result_path, &content, &new_content)
+            .and_then(|file| change_preview(vec![file], Vec::new()))
+    } else {
+        None
+    };
+
     if !params.dry_run {
         write_and_sync(ctx, &file_path, &new_content).await?;
     }
@@ -103,6 +136,7 @@ pub async fn handle_replace_lines(
         new_start_line: params.start_line,
         new_end_line,
         new_line_count,
+        preview,
         dry_run: params.dry_run,
     })
 }

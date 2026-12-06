@@ -7,6 +7,7 @@ mod grep;
 mod index;
 mod insert;
 mod lines;
+mod preview;
 mod refs;
 mod rename;
 mod replace;

@@ -1,9 +1,11 @@
 mod location;
+mod preview;
 mod read;
 mod rpc;
 mod symbol;
 
 pub use location::*;
+pub use preview::*;
 pub use read::*;
 pub use rpc::*;
 pub use symbol::*;

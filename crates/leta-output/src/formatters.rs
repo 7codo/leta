@@ -279,17 +279,94 @@ pub fn format_read_truncation(result: &ReadResult, head: u32, command_base: &str
     )
 }
 
+pub fn format_change_preview(preview: &ChangePreview, include_file_paths: bool) -> String {
+    let width = preview
+        .files
+        .iter()
+        .flat_map(|file| file.hunks.iter())
+        .flat_map(|hunk| hunk.lines.iter())
+        .filter_map(|line| line.new_line.or(line.old_line))
+        .max()
+        .unwrap_or(1)
+        .to_string()
+        .len();
+
+    let mut out = Vec::new();
+    for file in &preview.files {
+        if include_file_paths {
+            out.push(file.path.clone());
+        }
+        for hunk in &file.hunks {
+            for line in &hunk.lines {
+                let rendered = match line.kind {
+                    PreviewLineKind::Remove => format!(
+                        "  - {:>width$} | {}",
+                        line.old_line.unwrap_or(0),
+                        line.text,
+                        width = width
+                    ),
+                    PreviewLineKind::Add => format!(
+                        "  + {:>width$} | {}",
+                        line.new_line.unwrap_or(0),
+                        line.text,
+                        width = width
+                    ),
+                    PreviewLineKind::Context => format!(
+                        "    {:>width$} | {}",
+                        line.new_line.or(line.old_line).unwrap_or(0),
+                        line.text,
+                        width = width
+                    ),
+                };
+                out.push(rendered);
+            }
+        }
+    }
+
+    for note in &preview.notes {
+        out.push(format!("note: {}", note));
+    }
+
+    out.join("\n")
+}
+
 pub fn format_rename_result(result: &RenameResult) -> String {
     let mut files: Vec<_> = result.files_changed.iter().collect();
     files.sort();
-    let verb = if result.dry_run {
-        "Would rename"
-    } else {
-        "Renamed"
-    };
+
+    if result.dry_run {
+        let mut out = match (&result.symbol_name, &result.new_name) {
+            (Some(symbol), Some(new_name)) => format!(
+                "Would rename {} -> {} ({} file(s), {} occurrence(s))",
+                symbol,
+                new_name,
+                files.len(),
+                result.occurrences.unwrap_or(0)
+            ),
+            _ => format!("Would rename in {} file(s):", files.len()),
+        };
+
+        if result.symbol_name.is_none() || result.preview.is_none() {
+            out.push('\n');
+            out.push_str(
+                &files
+                    .iter()
+                    .map(|f| format!("  {}", f))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+
+        if let Some(preview) = &result.preview {
+            out.push('\n');
+            out.push_str(&format_change_preview(preview, true));
+        }
+
+        return out;
+    }
+
     format!(
-        "{} in {} file(s):\n{}",
-        verb,
+        "Renamed in {} file(s):\n{}",
         files.len(),
         files
             .iter()
@@ -312,16 +389,25 @@ pub fn format_replace_result(result: &ReplaceResult) -> String {
     };
 
     if result.dry_run {
-        format!(
-            "Would replace symbol in {} (lines {} -> {})",
-            result.path, range, new_range
-        )
-    } else {
-        format!(
-            "Replaced symbol in {} (lines {} -> {})",
-            result.path, range, new_range
-        )
+        let target = match &result.symbol_name {
+            Some(symbol) => symbol.clone(),
+            None => result.path.clone(),
+        };
+        let mut out = format!("Would replace {} (lines {} -> {})", target, range, new_range);
+        if let Some(preview) = &result.preview {
+            out.push('\n');
+            out.push_str(&format_change_preview(preview, false));
+        }
+        out.push_str(&format_notes(&result.notes));
+        return out;
     }
+
+    let mut out = format!(
+        "Replaced symbol in {} (lines {} -> {})",
+        result.path, range, new_range
+    );
+    out.push_str(&format_notes(&result.notes));
+    out
 }
 
 pub fn format_insert_result(result: &InsertResult) -> String {
@@ -340,10 +426,17 @@ pub fn format_insert_result(result: &InsertResult) -> String {
         "lines"
     };
 
-    format!(
+    let mut out = format!(
         "{} {} symbol in {} (line {}, {} {})",
         verb, position, result.path, result.insert_line, result.new_line_count, lines
-    )
+    );
+    if result.dry_run {
+        if let Some(preview) = &result.preview {
+            out.push('\n');
+            out.push_str(&format_change_preview(preview, false));
+        }
+    }
+    out
 }
 
 pub fn format_delete_lines_result(result: &DeleteLinesResult) -> String {
@@ -363,10 +456,17 @@ pub fn format_delete_lines_result(result: &DeleteLinesResult) -> String {
         format!("lines {}-{}", result.start_line, result.end_line)
     };
 
-    format!(
+    let mut out = format!(
         "{} {} {} in {} ({})",
         verb, result.deleted_line_count, lines, result.path, range
-    )
+    );
+    if result.dry_run {
+        if let Some(preview) = &result.preview {
+            out.push('\n');
+            out.push_str(&format_change_preview(preview, false));
+        }
+    }
+    out
 }
 
 pub fn format_insert_at_line_result(result: &InsertAtLineResult) -> String {
@@ -381,10 +481,17 @@ pub fn format_insert_at_line_result(result: &InsertAtLineResult) -> String {
         "lines"
     };
 
-    format!(
+    let mut out = format!(
         "{} {} {} in {} (line {})",
         verb, result.new_line_count, lines, result.path, result.insert_line
-    )
+    );
+    if result.dry_run {
+        if let Some(preview) = &result.preview {
+            out.push('\n');
+            out.push_str(&format_change_preview(preview, false));
+        }
+    }
+    out
 }
 
 pub fn format_replace_lines_result(result: &ReplaceLinesResult) -> String {
@@ -404,16 +511,46 @@ pub fn format_replace_lines_result(result: &ReplaceLinesResult) -> String {
         "Replaced"
     };
 
-    format!(
+    let mut out = format!(
         "{} lines in {} (lines {} -> {})",
         verb, result.path, old_range, new_range
-    )
+    );
+    if result.dry_run {
+        if let Some(preview) = &result.preview {
+            out.push('\n');
+            out.push_str(&format_change_preview(preview, false));
+        }
+    }
+    out
 }
 
 pub fn format_move_file_result(result: &MoveFileResult) -> String {
     let mut files: Vec<_> = result.files_changed.iter().collect();
     files.sort();
-    if result.imports_updated {
+
+    if result.dry_run {
+        if let (Some(old_path), Some(new_path)) = (&result.old_path, &result.new_path) {
+            let mut out = format!("Would move file {} -> {}", old_path, new_path);
+            if let Some(references) = result.references {
+                if references > 0 {
+                    let label = if references == 1 {
+                        "reference"
+                    } else {
+                        "references"
+                    };
+                    out.push_str(&format!(" ({} {})", references, label));
+                }
+            }
+            if let Some(preview) = &result.preview {
+                out.push('\n');
+                out.push_str(&format_change_preview(preview, true));
+            }
+            out.push_str(&format_notes(&result.notes));
+            return out;
+        }
+    }
+
+    let mut out = if result.imports_updated {
         let verb = if result.dry_run {
             "Would move file and update imports"
         } else {
@@ -435,53 +572,97 @@ pub fn format_move_file_result(result: &MoveFileResult) -> String {
         } else {
             "Moved file"
         };
-        format!("{} (imports not updated):\n  {}", verb, first)
+        format!("{}:\n  {}", verb, first)
     } else if result.dry_run {
         "Would move file".to_string()
     } else {
         "File moved".to_string()
-    }
+    };
+    out.push_str(&format_notes(&result.notes));
+    out
 }
 
 pub fn format_create_file_result(result: &CreateFileResult) -> String {
-    let verb = if result.dry_run {
-        if result.overwritten {
-            "Would overwrite"
-        } else {
-            "Would create"
-        }
-    } else if result.overwritten {
-        "Overwrote"
-    } else {
-        "Created"
-    };
     let lines = if result.line_count == 1 {
         "line"
     } else {
         "lines"
     };
 
+    if result.dry_run {
+        let verb = if result.overwritten {
+            "Would overwrite"
+        } else {
+            "Would create"
+        };
+        let mut out = if result.overwritten {
+            match result.old_line_count {
+                Some(old) => format!(
+                    "{} {} ({} -> {} {})",
+                    verb, result.path, old, result.line_count, lines
+                ),
+                None => format!("{} {} ({} {})", verb, result.path, result.line_count, lines),
+            }
+        } else {
+            format!("{} {} ({} {})", verb, result.path, result.line_count, lines)
+        };
+        if let Some(bytes) = result.bytes {
+            out.push_str(&format!(", {}", format_size(bytes)));
+        }
+        if let Some(preview) = &result.preview {
+            out.push('\n');
+            out.push_str(&format_change_preview(preview, false));
+        }
+        return out;
+    }
+
+    let verb = if result.overwritten {
+        "Overwrote"
+    } else {
+        "Created"
+    };
     format!("{} {} ({} {})", verb, result.path, result.line_count, lines)
 }
 
 pub fn format_create_dir_result(result: &CreateDirResult) -> String {
-    let verb = if result.dry_run {
-        "Would create directory"
-    } else {
-        "Created directory"
-    };
+    if result.dry_run {
+        let mut out = format!("Would create directory {}", result.path);
+        if let Some(created_dirs) = result.created_dirs {
+            if created_dirs > 1 {
+                out.push_str(&format!(" ({} directories)", created_dirs));
+            }
+        }
+        return out;
+    }
 
-    format!("{} {}", verb, result.path)
+    format!("Created directory {}", result.path)
 }
 
 pub fn format_delete_file_result(result: &DeleteFileResult) -> String {
     if !result.deleted {
-        format!("Already missing: {}", result.path)
-    } else if result.dry_run {
-        format!("Would delete {}", result.path)
-    } else {
-        format!("Deleted {}", result.path)
+        return format!("Already missing: {}", result.path);
     }
+
+    if result.dry_run {
+        let mut out = format!("Would delete {}", result.path);
+        let mut details = Vec::new();
+        if let Some(bytes) = result.bytes {
+            details.push(format_size(bytes));
+        }
+        if let Some(line_count) = result.line_count {
+            let lines = if line_count == 1 { "line" } else { "lines" };
+            details.push(format!("{} {}", line_count, lines));
+        }
+        if !details.is_empty() {
+            out.push_str(&format!(" ({})", details.join(", ")));
+        }
+        out.push_str(&format_notes(&result.notes));
+        return out;
+    }
+
+    let mut out = format!("Deleted {}", result.path);
+    out.push_str(&format_notes(&result.notes));
+    out
 }
 
 pub fn format_delete_dir_result(result: &DeleteDirResult) -> String {
@@ -495,13 +676,20 @@ pub fn format_delete_dir_result(result: &DeleteDirResult) -> String {
         "Deleted directory"
     };
 
-    format!(
+    let mut out = format!(
         "{} {} ({} {})",
         verb,
         result.path,
         result.removed_files,
         pluralize(result.removed_files)
-    )
+    );
+    if result.dry_run {
+        if let Some(bytes) = result.bytes {
+            out.push_str(&format!(", {}", format_size(bytes)));
+        }
+    }
+    out.push_str(&format_notes(&result.notes));
+    out
 }
 
 fn pluralize(count: u32) -> &'static str {
@@ -510,6 +698,13 @@ fn pluralize(count: u32) -> &'static str {
     } else {
         "files"
     }
+}
+
+fn format_notes(notes: &[String]) -> String {
+    notes
+        .iter()
+        .map(|note| format!("\nnote: {}", note))
+        .collect()
 }
 
 pub fn format_restart_workspace_result(result: &RestartWorkspaceResult) -> String {

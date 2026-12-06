@@ -1,7 +1,15 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use fastrace::trace;
-use leta_types::{DeleteDirParams, DeleteDirResult, DeleteFileParams, DeleteFileResult};
+use leta_fs::{path_to_uri, uri_to_path};
+use leta_lsp::lsp_types::{
+    DocumentChanges, DocumentChangeOperation, FileDelete, OneOf, TextEdit, WillDeleteFilesParams,
+    WorkspaceEdit,
+};
+use leta_types::{
+    DeleteDirParams, DeleteDirResult, DeleteFileParams, DeleteFileResult, LocationInfo,
+};
 
 use super::{is_within_workspace, relative_path, HandlerContext};
 
@@ -134,6 +142,130 @@ pub(crate) fn check_not_workspace_root(path: &Path, workspace_root: &Path) -> Re
     Ok(())
 }
 
+async fn find_delete_references(
+    ctx: &HandlerContext,
+    file_path: &Path,
+    workspace_root: &Path,
+) -> Option<Vec<LocationInfo>> {
+    let workspace = ctx.session.get_workspace_for_file(file_path).await?;
+    let client = workspace.client().await?;
+
+    let caps = client.capabilities().await;
+    let supports_will_delete = caps
+        .workspace
+        .as_ref()
+        .and_then(|workspace| workspace.file_operations.as_ref())
+        .and_then(|operations| operations.will_delete.as_ref())
+        .is_some();
+    if !supports_will_delete {
+        return None;
+    }
+
+    let uri = path_to_uri(file_path);
+    let response: Option<WorkspaceEdit> = client
+        .send_request(
+            "workspace/willDeleteFiles",
+            WillDeleteFilesParams {
+                files: vec![FileDelete {
+                    uri: uri.parse().unwrap(),
+                }],
+            },
+        )
+        .await
+        .ok()
+        .flatten();
+
+    let Some(edit) = response else {
+        return Some(Vec::new());
+    };
+
+    let mut locations = Vec::new();
+    let mut seen = HashSet::new();
+    collect_edit_locations(&edit, workspace_root, &mut locations, &mut seen);
+    locations.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+    Some(locations)
+}
+
+fn collect_edit_locations(
+    edit: &WorkspaceEdit,
+    workspace_root: &Path,
+    locations: &mut Vec<LocationInfo>,
+    seen: &mut HashSet<(String, u32)>,
+) {
+    if let Some(changes) = &edit.changes {
+        for (uri, edits) in changes {
+            push_edit_locations(
+                &uri_to_path(uri.as_str()),
+                edits,
+                workspace_root,
+                locations,
+                seen,
+            );
+        }
+    }
+
+    if let Some(document_changes) = &edit.document_changes {
+        match document_changes {
+            DocumentChanges::Edits(edits) => {
+                for edit in edits {
+                    let text_edits: Vec<TextEdit> = edit
+                        .edits
+                        .iter()
+                        .map(|edit| match edit {
+                            OneOf::Left(text_edit) => text_edit.clone(),
+                            OneOf::Right(annotated) => annotated.text_edit.clone(),
+                        })
+                        .collect();
+                    push_edit_locations(
+                        &uri_to_path(edit.text_document.uri.as_str()),
+                        &text_edits,
+                        workspace_root,
+                        locations,
+                        seen,
+                    );
+                }
+            }
+            DocumentChanges::Operations(ops) => {
+                for op in ops {
+                    if let DocumentChangeOperation::Edit(edit) = op {
+                        let text_edits: Vec<TextEdit> = edit
+                            .edits
+                            .iter()
+                            .map(|edit| match edit {
+                                OneOf::Left(text_edit) => text_edit.clone(),
+                                OneOf::Right(annotated) => annotated.text_edit.clone(),
+                            })
+                            .collect();
+                        push_edit_locations(
+                            &uri_to_path(edit.text_document.uri.as_str()),
+                            &text_edits,
+                            workspace_root,
+                            locations,
+                            seen,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn push_edit_locations(
+    file_path: &Path,
+    edits: &[TextEdit],
+    workspace_root: &Path,
+    locations: &mut Vec<LocationInfo>,
+    seen: &mut HashSet<(String, u32)>,
+) {
+    let path = relative_path(file_path, workspace_root);
+    for edit in edits {
+        let line = edit.range.start.line + 1;
+        if seen.insert((path.clone(), line)) {
+            locations.push(LocationInfo::new(path.clone(), line));
+        }
+    }
+}
+
 #[trace]
 pub async fn handle_delete_file(
     ctx: &HandlerContext,
@@ -154,13 +286,67 @@ pub async fn handle_delete_file(
         ));
     }
 
+    let file_exists = file_path.is_file();
+
+    let (bytes, line_count) = if file_exists && params.dry_run {
+        let bytes = std::fs::metadata(&file_path)
+            .ok()
+            .map(|metadata| metadata.len());
+        let line_count = std::fs::read_to_string(&file_path)
+            .ok()
+            .map(|content| content.lines().count() as u32);
+        (bytes, line_count)
+    } else {
+        (None, None)
+    };
+
+    // Check references before deleting, so real runs report the same thing as
+    // dry runs. Returns `None` when no language server can answer.
+    let references = if file_exists {
+        find_delete_references(ctx, &file_path, &workspace_root).await
+    } else {
+        None
+    };
+
     let deleted = delete_file_impl(&file_path, params.force, params.dry_run)?;
     let result_path = relative_path(&file_path, &workspace_root);
+
+    let mut notes = Vec::new();
+    if deleted {
+        match &references {
+            None => notes.push("references were not checked (no language server)".to_string()),
+            Some(refs) if !refs.is_empty() => {
+                let list = refs
+                    .iter()
+                    .map(|r| format!("{}:{}", r.path, r.line))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let noun = if refs.len() == 1 {
+                    "reference was"
+                } else {
+                    "references were"
+                };
+                notes.push(format!(
+                    "{} {} not updated: {}",
+                    refs.len(),
+                    noun,
+                    list
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+
+    let references = references.unwrap_or_default();
 
     if params.dry_run || !deleted {
         return Ok(DeleteFileResult {
             deleted,
             path: result_path,
+            bytes,
+            line_count,
+            references,
+            notes,
             dry_run: params.dry_run,
         });
     }
@@ -181,6 +367,10 @@ pub async fn handle_delete_file(
     Ok(DeleteFileResult {
         deleted,
         path: result_path,
+        bytes: None,
+        line_count: None,
+        references,
+        notes,
         dry_run: false,
     })
 }
@@ -217,10 +407,17 @@ pub async fn handle_delete_dir(
     let result_path = relative_path(&dir_path, &workspace_root);
 
     if params.dry_run {
+        let bytes: u64 = files
+            .iter()
+            .filter_map(|file| std::fs::metadata(file).ok())
+            .map(|metadata| metadata.len())
+            .sum();
         return Ok(DeleteDirResult {
             deleted: exists,
             path: result_path,
             removed_files: files.len() as u32,
+            bytes: Some(bytes),
+            notes: vec!["directory deletion does not update references".to_string()],
             dry_run: true,
         });
     }
@@ -230,6 +427,8 @@ pub async fn handle_delete_dir(
             deleted: false,
             path: result_path,
             removed_files: 0,
+            bytes: None,
+            notes: Vec::new(),
             dry_run: false,
         });
     }
@@ -259,6 +458,8 @@ pub async fn handle_delete_dir(
         deleted: true,
         path: result_path,
         removed_files: files.len() as u32,
+        bytes: None,
+        notes: vec!["directory deletion does not update references".to_string()],
         dry_run: false,
     })
 }

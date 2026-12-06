@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::{
-    CacheInfo, CallNode, FileInfo, LocationInfo, SymbolInfo, WorkspaceInfo, DEFAULT_HEAD_LIMIT,
+    CacheInfo, CallNode, ChangePreview, FileInfo, LocationInfo, SymbolInfo, WorkspaceInfo,
+    DEFAULT_HEAD_LIMIT,
 };
 
 // Streaming message types for NDJSON protocol
@@ -546,6 +547,8 @@ pub struct RenameParams {
     #[serde(default)]
     pub column: u32,
     pub new_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_name: Option<String>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -553,6 +556,14 @@ pub struct RenameParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenameResult {
     pub files_changed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrences: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ChangePreview>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -596,6 +607,12 @@ pub struct ReplaceResult {
     pub new_start_line: u32,
     pub new_end_line: u32,
     pub new_line_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ChangePreview>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -639,6 +656,10 @@ pub struct InsertResult {
     pub position: InsertPosition,
     pub insert_line: u32,
     pub new_line_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ChangePreview>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -664,6 +685,8 @@ pub struct DeleteLinesResult {
     pub start_line: u32,
     pub end_line: u32,
     pub deleted_line_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ChangePreview>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -684,6 +707,8 @@ pub struct InsertAtLineResult {
     pub path: String,
     pub insert_line: u32,
     pub new_line_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ChangePreview>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -708,6 +733,8 @@ pub struct ReplaceLinesResult {
     pub new_start_line: u32,
     pub new_end_line: u32,
     pub new_line_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ChangePreview>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -729,6 +756,16 @@ pub struct MoveFileParams {
 pub struct MoveFileResult {
     pub files_changed: Vec<String>,
     pub imports_updated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub references: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ChangePreview>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -754,6 +791,12 @@ pub struct CreateFileResult {
     pub overwritten: bool,
     pub path: String,
     pub line_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_line_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ChangePreview>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -762,6 +805,8 @@ pub struct CreateFileResult {
 pub struct CreateDirResult {
     pub created: bool,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_dirs: Option<u32>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -784,6 +829,14 @@ pub struct DeleteFileParams {
 pub struct DeleteFileResult {
     pub deleted: bool,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<LocationInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -809,6 +862,10 @@ pub struct DeleteDirResult {
     pub deleted: bool,
     pub path: String,
     pub removed_files: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     #[serde(default)]
     pub dry_run: bool,
 }

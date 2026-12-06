@@ -86,6 +86,9 @@ fastrace = "0.7"
 rustc-hash = "2.0"
 dashmap = "6.1"
 
+# Text diffing
+similar = "2.6"
+
 [profile.release]
 strip = true
 lto = "fat"

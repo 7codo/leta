@@ -862,9 +862,25 @@ fn handle_create_dir(json_output: bool, path: String, dry_run: bool) -> Result<(
             .map_err(|e| anyhow!("Failed to create directory {}: {}", path, e))?;
     }
 
+    let created_dirs = if dry_run {
+        let mut count = 0;
+        let mut current = dir_path.as_path();
+        while !current.exists() {
+            count += 1;
+            match current.parent() {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        Some(count)
+    } else {
+        None
+    };
+
     let result = CreateDirResult {
         created: !dry_run,
         path: display_path(&dir_path, &path),
+        created_dirs,
         dry_run,
     };
 
@@ -1975,6 +1991,7 @@ async fn handle_rename(
             "line": resolved.resolved.line,
             "column": resolved.resolved.column.unwrap_or(0),
             "new_name": new_name,
+            "symbol_name": resolved.resolved.name,
             "dry_run": dry_run,
         }),
     )

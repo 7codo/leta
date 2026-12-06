@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use fastrace::trace;
 use leta_types::{CreateFileParams, CreateFileResult};
 
+use super::preview::{build_added_preview, build_diff_preview, change_preview};
 use super::{is_within_workspace, relative_path, HandlerContext};
 
 /// Create `path` with `content`, creating missing parent directories.
@@ -70,6 +71,12 @@ pub async fn handle_create_file(
         ));
     }
 
+    let old_content = if file_path.is_file() {
+        std::fs::read_to_string(&file_path).ok()
+    } else {
+        None
+    };
+
     let (created, overwritten, line_count) = create_file_impl(
         &file_path,
         &params.content,
@@ -80,11 +87,27 @@ pub async fn handle_create_file(
     let result_path = relative_path(&file_path, &workspace_root);
 
     if params.dry_run {
+        let file_preview = if overwritten {
+            old_content
+                .as_deref()
+                .and_then(|old| build_diff_preview(&result_path, old, &params.content))
+        } else {
+            build_added_preview(&result_path, &params.content)
+        };
+        let preview = file_preview.and_then(|file| change_preview(vec![file], Vec::new()));
+        let old_line_count = old_content
+            .as_ref()
+            .map(|content| content.lines().count() as u32)
+            .unwrap_or(0);
+
         return Ok(CreateFileResult {
             created,
             overwritten,
             path: result_path,
             line_count,
+            bytes: Some(params.content.len() as u64),
+            old_line_count: Some(old_line_count),
+            preview,
             dry_run: true,
         });
     }
@@ -116,6 +139,9 @@ pub async fn handle_create_file(
         overwritten,
         path: result_path,
         line_count,
+        bytes: None,
+        old_line_count: None,
+        preview: None,
         dry_run: false,
     })
 }

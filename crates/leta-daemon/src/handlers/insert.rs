@@ -4,6 +4,7 @@ use fastrace::trace;
 use leta_fs::read_file_content;
 use leta_types::{InsertParams, InsertPosition, InsertResult};
 
+use super::preview::{build_diff_preview, change_preview};
 use super::text_edit::{is_decorator_line, leading_whitespace, reindent};
 use super::{relative_path, HandlerContext};
 
@@ -44,12 +45,16 @@ pub async fn handle_insert(
     let result_path = relative_path(&file_path, &workspace_root);
 
     if params.dry_run {
+        let preview = build_diff_preview(&result_path, &original, &new_content)
+            .and_then(|file| change_preview(vec![file], Vec::new()));
         return Ok(InsertResult {
             inserted: false,
             path: result_path,
             position: params.position,
             insert_line,
             new_line_count,
+            symbol_name: params.symbol_name,
+            preview,
             dry_run: true,
         });
     }
@@ -79,6 +84,8 @@ pub async fn handle_insert(
         position: params.position,
         insert_line,
         new_line_count,
+        symbol_name: None,
+        preview: None,
         dry_run: false,
     })
 }

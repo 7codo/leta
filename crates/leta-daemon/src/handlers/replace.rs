@@ -4,6 +4,7 @@ use fastrace::trace;
 use leta_fs::read_file_content;
 use leta_types::{ReplaceParams, ReplaceResult};
 
+use super::preview::{build_diff_preview, change_preview};
 use super::text_edit::{leading_whitespace, reindent};
 use super::{relative_path, HandlerContext};
 
@@ -75,10 +76,42 @@ pub async fn handle_replace(
         }
     }
 
+    // Signature validation was skipped: the symbol name may have changed, which
+    // would leave references pointing at the old name.
+    let mut notes = Vec::new();
+    if !params.check_signature && is_function_like(params.symbol_kind.as_deref()) {
+        let lines: Vec<&str> = original.lines().collect();
+        let style = header_style(&file_path);
+        let start_idx = start_line as usize - 1;
+        let end_idx = (end_line as usize - 1).min(lines.len().saturating_sub(1));
+        let old_header =
+            extract_header_from_lines(lines[start_idx..=end_idx].iter().copied(), style);
+        let new_header = extract_header_from_lines(params.new_text.lines(), style);
+
+        match (old_header, new_header) {
+            (Some(old), Some(new)) => {
+                if normalize_signature(&old) != normalize_signature(&new) {
+                    notes.push(
+                        "signature or symbol name changed; references were not updated \
+                         (use `leta rename` to rename)"
+                            .to_string(),
+                    );
+                }
+            }
+            _ => notes.push(
+                "signature validation skipped; references were not updated if the symbol \
+                 name changed"
+                    .to_string(),
+            ),
+        }
+    }
+
     let result_path = relative_path(&file_path, &workspace_root);
     let new_end_line = start_line + new_line_count.saturating_sub(1);
 
     if params.dry_run {
+        let preview = build_diff_preview(&result_path, &original, &new_content)
+            .and_then(|file| change_preview(vec![file], Vec::new()));
         return Ok(ReplaceResult {
             replaced: false,
             path: result_path,
@@ -87,6 +120,9 @@ pub async fn handle_replace(
             new_start_line: start_line,
             new_end_line,
             new_line_count,
+            symbol_name: params.symbol_name,
+            preview,
+            notes,
             dry_run: true,
         });
     }
@@ -120,6 +156,9 @@ pub async fn handle_replace(
         new_start_line: start_line,
         new_end_line,
         new_line_count,
+        symbol_name: None,
+        preview: None,
+        notes,
         dry_run: false,
     })
 }

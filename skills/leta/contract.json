@@ -12,7 +12,9 @@
     "json_output": "The global --json flag prints the command's RPC result object as pretty JSON. Commands that require no daemon do not support it.",
     "type_expressions": "Types in params and results use simple expressions: string, number, boolean, Name, Name[], map<string,Name>, Name|null. 'x|null' means the field may be absent or null.",
     "required": "A param marked required must be present in the request. Optional params may be omitted and then take their default.",
-    "workspace_root": "Absolute path to a workspace root previously registered with `leta workspace add`."
+    "workspace_root": "Absolute path to a workspace root previously registered with `leta workspace add`.",
+    "dry_run_preview": "When dry_run is true, write results include a preview with line-level diffs. Fields are omitted when null or empty, so non-dry-run JSON is unchanged.",
+    "reference_updates": "rename updates all symbol references and mv updates imports. replace, delete-file, delete-dir, and the line-edit commands do not update references. Results include notes when imports or references were not updated or could not be checked; notes appear for both dry runs and real runs."
   },
   "enums": {
     "symbol_kind": {
@@ -53,6 +55,10 @@
     "insert_position": {
       "description": "Where to insert new source relative to the target symbol.",
       "values": ["before", "after"]
+    },
+    "preview_line_kind": {
+      "description": "Kind of a line in a dry-run diff preview.",
+      "values": ["context", "add", "remove"]
     }
   },
   "global_options": [
@@ -219,6 +225,27 @@
       "total_files": "number",
       "total_time_ms": "number",
       "server_profiles": "ServerProfilingData[]"
+    },
+    "PreviewLine": {
+      "kind": "preview_line_kind",
+      "old_line": "number|null",
+      "new_line": "number|null",
+      "text": "string"
+    },
+    "PreviewHunk": {
+      "old_start": "number",
+      "old_lines": "number",
+      "new_start": "number",
+      "new_lines": "number",
+      "lines": "PreviewLine[]"
+    },
+    "FilePreview": {
+      "path": "string",
+      "hunks": "PreviewHunk[]"
+    },
+    "ChangePreview": {
+      "files": "FilePreview[]",
+      "notes": "string[]"
     }
   },
   "commands": [
@@ -2246,6 +2273,11 @@
             "required": true,
             "description": "New symbol name."
           },
+          "symbol_name": {
+            "type": "string|null",
+            "required": false,
+            "description": "Symbol name, used for display in dry-run output."
+          },
           "dry_run": {
             "type": "boolean",
             "required": false,
@@ -2255,6 +2287,10 @@
         },
         "result": {
           "files_changed": "string[]",
+          "symbol_name": "string|null",
+          "new_name": "string|null",
+          "occurrences": "number|null",
+          "preview": "ChangePreview|null",
           "dry_run": "boolean"
         }
       },
@@ -2332,6 +2368,9 @@
           "new_start_line": "number",
           "new_end_line": "number",
           "new_line_count": "number",
+          "symbol_name": "string|null",
+          "preview": "ChangePreview|null",
+          "notes": "string[]",
           "dry_run": "boolean"
         }
       },
@@ -2407,6 +2446,8 @@
           "position": "string",
           "insert_line": "number",
           "new_line_count": "number",
+          "symbol_name": "string|null",
+          "preview": "ChangePreview|null",
           "dry_run": "boolean"
         }
       },
@@ -2448,6 +2489,7 @@
           "start_line": "number",
           "end_line": "number",
           "deleted_line_count": "number",
+          "preview": "ChangePreview|null",
           "dry_run": "boolean"
         }
       },
@@ -2488,6 +2530,7 @@
           "path": "string",
           "insert_line": "number",
           "new_line_count": "number",
+          "preview": "ChangePreview|null",
           "dry_run": "boolean"
         }
       },
@@ -2536,6 +2579,7 @@
           "new_start_line": "number",
           "new_end_line": "number",
           "new_line_count": "number",
+          "preview": "ChangePreview|null",
           "dry_run": "boolean"
         }
       },
@@ -2569,6 +2613,11 @@
         "result": {
           "files_changed": "string[]",
           "imports_updated": "boolean",
+          "old_path": "string|null",
+          "new_path": "string|null",
+          "references": "number|null",
+          "preview": "ChangePreview|null",
+          "notes": "string[]",
           "dry_run": "boolean"
         }
       },
@@ -2610,6 +2659,9 @@
           "overwritten": "boolean",
           "path": "string",
           "line_count": "number",
+          "bytes": "number|null",
+          "old_line_count": "number|null",
+          "preview": "ChangePreview|null",
           "dry_run": "boolean"
         }
       },
@@ -2644,6 +2696,10 @@
         "result": {
           "deleted": "boolean",
           "path": "string",
+          "bytes": "number|null",
+          "line_count": "number|null",
+          "references": "LocationInfo[]",
+          "notes": "string[]",
           "dry_run": "boolean"
         }
       },
@@ -2685,6 +2741,8 @@
           "deleted": "boolean",
           "path": "string",
           "removed_files": "number",
+          "bytes": "number|null",
+          "notes": "string[]",
           "dry_run": "boolean"
         }
       },

@@ -485,6 +485,7 @@ pub async fn rename(
         line: resolved.line.unwrap_or(0),
         column: resolved.column.unwrap_or(0),
         new_name: new_name.to_string(),
+        symbol_name: resolved.name,
         dry_run: options.dry_run,
     };
     let result = handle_rename(&state.ctx, params)

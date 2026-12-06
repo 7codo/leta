@@ -8,8 +8,11 @@ use leta_lsp::lsp_types::{
     RenameParams as LspRenameParams, TextDocumentIdentifier, TextEdit, WorkspaceEdit,
 };
 use leta_servers::get_server_for_file;
-use leta_types::{MoveFileParams, MoveFileResult, RenameParams, RenameResult};
+use leta_types::{
+    FilePreview, MoveFileParams, MoveFileResult, RenameParams, RenameResult,
+};
 
+use super::preview::{build_diff_preview, change_preview};
 use super::{relative_path, HandlerContext};
 
 fn get_files_from_workspace_edit(edit: &WorkspaceEdit) -> Vec<PathBuf> {
@@ -240,12 +243,16 @@ pub async fn handle_rename(
         }
     }
 
-    let (files_changed, renamed_files) =
-        apply_workspace_edit(&edit, &workspace_root, params.dry_run)?;
+    let edit_result = apply_workspace_edit(&edit, &workspace_root, params.dry_run)?;
+    let (files_changed, renamed_files) = (edit_result.files_changed, edit_result.renamed_files);
 
     if params.dry_run {
         return Ok(RenameResult {
             files_changed,
+            symbol_name: params.symbol_name.clone(),
+            new_name: Some(params.new_name.clone()),
+            occurrences: Some(edit_result.occurrences),
+            preview: change_preview(edit_result.previews, Vec::new()),
             dry_run: true,
         });
     }
@@ -292,6 +299,10 @@ pub async fn handle_rename(
 
     Ok(RenameResult {
         files_changed,
+        symbol_name: None,
+        new_name: None,
+        occurrences: None,
+        preview: None,
         dry_run: false,
     })
 }
@@ -326,9 +337,20 @@ pub async fn handle_move_file(
     };
     if !has_server {
         plain_move(&old_path, &new_path, params.dry_run)?;
+        let extension = old_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let note = if extension.is_empty() {
+            "no language server for this file; imports were not updated".to_string()
+        } else {
+            format!("no language server for .{}; imports were not updated", extension)
+        };
         return Ok(MoveFileResult {
             files_changed: vec![relative_path(&new_path, &workspace_root)],
             imports_updated: false,
+            old_path: Some(relative_path(&old_path, &workspace_root)),
+            new_path: Some(relative_path(&new_path, &workspace_root)),
+            references: Some(0),
+            preview: None,
+            notes: vec![note],
             dry_run: params.dry_run,
         });
     }
@@ -401,18 +423,22 @@ pub async fn handle_move_file(
 
     let mut files_changed = Vec::new();
     let mut file_moved_by_edit = false;
+    let mut previews = Vec::new();
+    let mut references = 0;
 
     // Apply workspace edit FIRST (it may contain the rename operation)
     if let Some(ref edit) = response {
-        let (files, was_moved) = apply_workspace_edit_for_move(
+        let outcome = apply_workspace_edit_for_move(
             edit,
             &workspace_root,
             &old_path,
             &new_path,
             params.dry_run,
         )?;
-        files_changed = files;
-        file_moved_by_edit = was_moved;
+        files_changed = outcome.files_changed;
+        file_moved_by_edit = outcome.file_moved;
+        previews = outcome.previews;
+        references = outcome.references;
     }
 
     // Only manually move if the edit didn't already move it
@@ -430,10 +456,20 @@ pub async fn handle_move_file(
         .iter()
         .any(|f| f != &relative_path(&new_path, &workspace_root));
 
+    let mut notes = Vec::new();
+    if !imports_updated {
+        notes.push("the language server returned no import updates".to_string());
+    }
+
     if params.dry_run {
         return Ok(MoveFileResult {
             files_changed,
             imports_updated,
+            old_path: Some(relative_path(&old_path, &workspace_root)),
+            new_path: Some(relative_path(&new_path, &workspace_root)),
+            references: Some(references),
+            preview: change_preview(previews, Vec::new()),
+            notes,
             dry_run: true,
         });
     }
@@ -451,6 +487,11 @@ pub async fn handle_move_file(
     Ok(MoveFileResult {
         files_changed,
         imports_updated,
+        old_path: Some(relative_path(&old_path, &workspace_root)),
+        new_path: Some(relative_path(&new_path, &workspace_root)),
+        references: Some(references),
+        preview: None,
+        notes,
         dry_run: false,
     })
 }
@@ -468,16 +509,18 @@ fn plain_move(old_path: &Path, new_path: &Path, dry_run: bool) -> Result<(), Str
     std::fs::rename(old_path, new_path).map_err(|e| format!("Failed to move file: {}", e))
 }
 
-/// Apply a workspace edit for a move operation, returning (changed_files, file_was_moved).
+/// Apply a workspace edit for a move operation.
 fn apply_workspace_edit_for_move(
     edit: &WorkspaceEdit,
     workspace_root: &Path,
     move_old_path: &Path,
     move_new_path: &Path,
     dry_run: bool,
-) -> Result<(Vec<String>, bool), String> {
+) -> Result<MoveEditOutcome, String> {
     let mut changed_files = Vec::new();
     let mut file_moved = false;
+    let mut previews = Vec::new();
+    let mut references = 0;
 
     if let Some(changes) = &edit.changes {
         for (uri, edits) in changes {
@@ -485,10 +528,16 @@ fn apply_workspace_edit_for_move(
                 continue;
             }
             let file_path = uri_to_path(uri.as_str());
-            if !dry_run {
-                apply_text_edits(&file_path, edits)?;
-            }
-            changed_files.push(relative_path(&file_path, workspace_root));
+            let rel_path = relative_path(&file_path, workspace_root);
+            apply_edits_to_file(
+                &file_path,
+                edits,
+                &rel_path,
+                dry_run,
+                &mut previews,
+                &mut references,
+            )?;
+            changed_files.push(rel_path);
         }
     }
 
@@ -513,10 +562,16 @@ fn apply_workspace_edit_for_move(
                     if file_path == move_old_path {
                         file_path = move_new_path.to_path_buf();
                     }
-                    if !dry_run {
-                        apply_text_edits(&file_path, &text_edits)?;
-                    }
-                    changed_files.push(relative_path(&file_path, workspace_root));
+                    let rel_path = relative_path(&file_path, workspace_root);
+                    apply_edits_to_file(
+                        &file_path,
+                        &text_edits,
+                        &rel_path,
+                        dry_run,
+                        &mut previews,
+                        &mut references,
+                    )?;
+                    changed_files.push(rel_path);
                 }
             }
             DocumentChanges::Operations(ops) => {
@@ -540,10 +595,16 @@ fn apply_workspace_edit_for_move(
                             if file_path == move_old_path {
                                 file_path = move_new_path.to_path_buf();
                             }
-                            if !dry_run {
-                                apply_text_edits(&file_path, &text_edits)?;
-                            }
-                            changed_files.push(relative_path(&file_path, workspace_root));
+                            let rel_path = relative_path(&file_path, workspace_root);
+                            apply_edits_to_file(
+                                &file_path,
+                                &text_edits,
+                                &rel_path,
+                                dry_run,
+                                &mut previews,
+                                &mut references,
+                            )?;
+                            changed_files.push(rel_path);
                         }
                         leta_lsp::lsp_types::DocumentChangeOperation::Op(resource_op) => {
                             match resource_op {
@@ -589,26 +650,51 @@ fn apply_workspace_edit_for_move(
         }
     }
 
-    Ok((changed_files, file_moved))
+    Ok(MoveEditOutcome {
+        files_changed: changed_files,
+        file_moved,
+        previews,
+        references,
+    })
 }
 
-type ApplyEditResult = (Vec<String>, Vec<(PathBuf, PathBuf)>);
+struct MoveEditOutcome {
+    files_changed: Vec<String>,
+    file_moved: bool,
+    previews: Vec<FilePreview>,
+    references: u32,
+}
+
+struct EditOutcome {
+    files_changed: Vec<String>,
+    renamed_files: Vec<(PathBuf, PathBuf)>,
+    previews: Vec<FilePreview>,
+    occurrences: u32,
+}
 
 fn apply_workspace_edit(
     edit: &WorkspaceEdit,
     workspace_root: &Path,
     dry_run: bool,
-) -> Result<ApplyEditResult, String> {
+) -> Result<EditOutcome, String> {
     let mut changed_files = HashSet::new();
     let mut renamed_files = Vec::new();
+    let mut previews = Vec::new();
+    let mut occurrences = 0;
 
     if let Some(changes) = &edit.changes {
         for (uri, edits) in changes {
             let file_path = uri_to_path(uri.as_str());
-            if !dry_run {
-                apply_text_edits(&file_path, edits)?;
-            }
-            changed_files.insert(relative_path(&file_path, workspace_root));
+            let rel_path = relative_path(&file_path, workspace_root);
+            apply_edits_to_file(
+                &file_path,
+                edits,
+                &rel_path,
+                dry_run,
+                &mut previews,
+                &mut occurrences,
+            )?;
+            changed_files.insert(rel_path);
         }
     }
 
@@ -617,20 +703,24 @@ fn apply_workspace_edit(
             DocumentChanges::Edits(edits) => {
                 for edit in edits {
                     let file_path = uri_to_path(edit.text_document.uri.as_str());
-                    if !dry_run {
-                        apply_text_edits(
-                            &file_path,
-                            &edit
-                                .edits
-                                .iter()
-                                .map(|e| match e {
-                                    leta_lsp::lsp_types::OneOf::Left(te) => te.clone(),
-                                    leta_lsp::lsp_types::OneOf::Right(ate) => ate.text_edit.clone(),
-                                })
-                                .collect::<Vec<_>>(),
-                        )?;
-                    }
-                    changed_files.insert(relative_path(&file_path, workspace_root));
+                    let rel_path = relative_path(&file_path, workspace_root);
+                    let text_edits: Vec<_> = edit
+                        .edits
+                        .iter()
+                        .map(|e| match e {
+                            leta_lsp::lsp_types::OneOf::Left(te) => te.clone(),
+                            leta_lsp::lsp_types::OneOf::Right(ate) => ate.text_edit.clone(),
+                        })
+                        .collect();
+                    apply_edits_to_file(
+                        &file_path,
+                        &text_edits,
+                        &rel_path,
+                        dry_run,
+                        &mut previews,
+                        &mut occurrences,
+                    )?;
+                    changed_files.insert(rel_path);
                 }
             }
             DocumentChanges::Operations(ops) => {
@@ -638,22 +728,24 @@ fn apply_workspace_edit(
                     match op {
                         leta_lsp::lsp_types::DocumentChangeOperation::Edit(edit) => {
                             let file_path = uri_to_path(edit.text_document.uri.as_str());
-                            if !dry_run {
-                                apply_text_edits(
-                                    &file_path,
-                                    &edit
-                                        .edits
-                                        .iter()
-                                        .map(|e| match e {
-                                            leta_lsp::lsp_types::OneOf::Left(te) => te.clone(),
-                                            leta_lsp::lsp_types::OneOf::Right(ate) => {
-                                                ate.text_edit.clone()
-                                            }
-                                        })
-                                        .collect::<Vec<_>>(),
-                                )?;
-                            }
-                            changed_files.insert(relative_path(&file_path, workspace_root));
+                            let rel_path = relative_path(&file_path, workspace_root);
+                            let text_edits: Vec<_> = edit
+                                .edits
+                                .iter()
+                                .map(|e| match e {
+                                    leta_lsp::lsp_types::OneOf::Left(te) => te.clone(),
+                                    leta_lsp::lsp_types::OneOf::Right(ate) => ate.text_edit.clone(),
+                                })
+                                .collect();
+                            apply_edits_to_file(
+                                &file_path,
+                                &text_edits,
+                                &rel_path,
+                                dry_run,
+                                &mut previews,
+                                &mut occurrences,
+                            )?;
+                            changed_files.insert(rel_path);
                         }
                         leta_lsp::lsp_types::DocumentChangeOperation::Op(resource_op) => {
                             match resource_op {
@@ -693,15 +785,55 @@ fn apply_workspace_edit(
         }
     }
 
-    let mut result: Vec<String> = changed_files.into_iter().collect();
-    result.sort();
-    Ok((result, renamed_files))
+    let mut files_changed: Vec<String> = changed_files.into_iter().collect();
+    files_changed.sort();
+    Ok(EditOutcome {
+        files_changed,
+        renamed_files,
+        previews,
+        occurrences,
+    })
+}
+
+fn apply_edits_to_file(
+    file_path: &Path,
+    edits: &[TextEdit],
+    rel_path: &str,
+    dry_run: bool,
+    previews: &mut Vec<FilePreview>,
+    occurrences: &mut u32,
+) -> Result<(), String> {
+    if edits.is_empty() {
+        return Ok(());
+    }
+
+    *occurrences += edits.len() as u32;
+
+    if dry_run {
+        let Ok(content) = std::fs::read_to_string(file_path) else {
+            return Ok(());
+        };
+        let new_content = apply_text_edits_to_content(&content, edits);
+        if let Some(preview) = build_diff_preview(rel_path, &content, &new_content) {
+            previews.push(preview);
+        }
+    } else {
+        apply_text_edits(file_path, edits)?;
+    }
+
+    Ok(())
 }
 
 fn apply_text_edits(file_path: &Path, edits: &[TextEdit]) -> Result<(), String> {
     let content = std::fs::read_to_string(file_path)
         .map_err(|e| format!("Failed to read {}: {}", file_path.display(), e))?;
+    let new_content = apply_text_edits_to_content(&content, edits);
+    std::fs::write(file_path, new_content)
+        .map_err(|e| format!("Failed to write {}: {}", file_path.display(), e))?;
+    Ok(())
+}
 
+fn apply_text_edits_to_content(content: &str, edits: &[TextEdit]) -> String {
     let lines: Vec<&str> = content.lines().collect();
 
     let mut sorted_edits: Vec<&TextEdit> = edits.iter().collect();
@@ -763,11 +895,7 @@ fn apply_text_edits(file_path: &Path, edits: &[TextEdit]) -> Result<(), String> 
         }
     }
 
-    let new_content = result_lines.join("\n");
-    std::fs::write(file_path, new_content)
-        .map_err(|e| format!("Failed to write {}: {}", file_path.display(), e))?;
-
-    Ok(())
+    result_lines.join("\n")
 }
 
 #[cfg(test)]
